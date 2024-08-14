@@ -1,128 +1,80 @@
+// the main app is here, we call each service(auth,data generation)
 const express = require('express');
 const http = require('http');
 const WebSocket = require('ws');
-const axios = require('axios');
+const { PET_IDS, DEVICES, TOKENS ,PORT,DATA_SENDING_FREQUENCY,TIME_TO_cLOSE_SOME_DEVICE_FOR_TESTING,DELAY_TO_RETRANSMIT,WEBSOCKET_PATH} = require('./constants');
+const { authenticateAllDevices } = require('./authService');
+const { generateData } = require('./dataGenerator');
+
 const app = express();
-const port = 4000;
+
 
 app.use(express.json());
 
-const petIds = [1, 10, 11, 12, 13, 14];
-
-const devices = [
-  { deviceId: 1, secretPass: 'yourSecretPass' },
-  { deviceId: 2, secretPass: 'secret1' },
-  { deviceId: 3, secretPass: 'secret2' },
-  { deviceId: 4, secretPass: 'secret3' },
-  { deviceId: 5, secretPass: 'secret4' },
-  { deviceId: 6, secretPass: 'secret5' }
-];
-
-// store the tokens for each device
-const tokens = {};
-
-
-async function authenticateDevice(deviceId, secretPass) {
-  try {
-    const response = await axios.post('http://localhost:8090/api/devices/authenticate', null, {
-      params: {
-        deviceId,
-        secretPass
-      }
-    });
-
-   
-    tokens[`device${deviceId}`] = response.data.token;
-    console.log(`Device ${deviceId}: Received token:`, response.data.token);
-  } catch (error) {
-    if (error.response) {
-      console.error(`Device ${deviceId}: Error response:`, error.response.data);
-    } else if (error.request) {
-      console.error(`Device ${deviceId}: Error request:`, error.request);
-    } else {
-      console.error(`Device ${deviceId}: Error message:`, error.message);
-    }
-  }
-}
-
-
-async function authenticateAllDevices() {
-  for (const device of devices) {
-    await authenticateDevice(device.deviceId, device.secretPass);
-  }
-}
-
-function generateData(petId) {
-  return {
-    petId: petId,
-    latitude: Math.random() * 180 - 90,
-    longitude: Math.random() * 360 - 180,
-    heartRate: Math.floor(Math.random() * (120 - 60 + 1)) + 60,
-    temperature: (Math.random() * (39 - 37) + 37).toFixed(1) + ' °C',
-    activityLevel: ['Low', 'Medium', 'High'][Math.floor(Math.random() * 3)],
-    lastUpdated: new Date().toISOString()
-  };
-}
-
-const server = http.createServer(app);
 const wssDevices = {};
 
-async function startWebSocketServer() {
-  await authenticateAllDevices();
+function createWebSocketServerForDevice(petId, index) {
+  const devicePath = `${WEBSOCKET_PATH}${index + 1}`;
+  const wss = new WebSocket.Server({ noServer: true });
 
-  petIds.forEach((petId, index) => {
-    const devicePath = `/device${index + 1}`;
-    wssDevices[devicePath] = new WebSocket.Server({ noServer: true });
+  wss.on('connection', (ws) => {
+   console.log(`WebSocket connection established on ${devicePath}`);
 
-    wssDevices[devicePath].on('connection', (ws) => {
-      console.log(`WebSocket connection established on ${devicePath}`);
+    const sendData = () => {
+      const data = generateData(petId);
 
-      const sendData = () => {
-        const data = generateData(petId);
-
-        const locationData = {
-          petId: data.petId,
-          latitude: data.latitude,
-          longitude: data.longitude,
-        };
-
-        const vitalSigns = {
-          petId: data.petId,
-          heartRate: data.heartRate,
-          temperature: data.temperature,
-          activityLevel: data.activityLevel,
-          lastUpdated: data.lastUpdated,
-        };
-
-     
-        const message = {
-          token: tokens[`device${index + 1}`], 
-          locationData,
-          vitalSigns
-        };
-
-        ws.send(JSON.stringify(message));
-        console.log(`Data sent for ${devicePath}:`, message);
+      const locationData = {
+        petId: data.petId,
+        latitude: data.latitude,
+        longitude: data.longitude,
       };
 
-    
-      setTimeout(() => {
-        const interval = setInterval(sendData, 2000);
+      const vitalSigns = {
+        petId: data.petId,
+        heartRate: data.heartRate,
+        temperature: data.temperature,
+        activityLevel: data.activityLevel,
+        lastUpdated: data.lastUpdated,
+      };
 
-       
-        if (index === 1 || index === 3 || index === 5) { // close for devices 2, 4, 6
-          setTimeout(() => {
-            ws.close();
-            console.log(`Closing connection for ${devicePath}`);
-          }, 10000); // Close some devices after 10 seconds
-        }
+      const message = {
+        token: TOKENS[`device${index + 1}`],
+        locationData,
+        vitalSigns
+      };
 
-        ws.on('close', () => {
-          clearInterval(interval);
-        });
-      }, 1000); 
-    });
+      ws.send(JSON.stringify(message));
+      console.log(`Data sent for ${devicePath}:`, message);
+    };
+
+    setTimeout(() => {
+      const interval = setInterval(sendData, DATA_SENDING_FREQUENCY);
+
+      if ([1, 3, 5].includes(index)) { 
+        setTimeout(() => {
+          ws.close();
+          console.log(`Closing connection for ${devicePath}`);
+        }, TIME_TO_cLOSE_SOME_DEVICE_FOR_TESTING); 
+      }
+
+      ws.on('close', () => {
+        clearInterval(interval);
+      });
+    }, DELAY_TO_RETRANSMIT); 
   });
+
+  return wss;
+}
+
+async function startWebSocketServer() {
+  await authenticateAllDevices(DEVICES);
+
+  PET_IDS.forEach((petId, index) => {
+    const devicePath = `/device${index + 1}`;
+    wssDevices[devicePath] = createWebSocketServerForDevice(petId, index);
+  });
+
+  const server = http.createServer(app);
 
   server.on('upgrade', (request, socket, head) => {
     const pathname = new URL(request.url, `http://${request.headers.host}`).pathname;
@@ -136,8 +88,8 @@ async function startWebSocketServer() {
     }
   });
 
-  server.listen(port, () => {
-    console.log(`Mock server listening at http://localhost:${port}`);
+  server.listen(PORT, () => {
+    console.log(`Mock server listening at http://localhost:${PORT}`);
   });
 }
 
