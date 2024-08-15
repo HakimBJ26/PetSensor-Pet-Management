@@ -1,6 +1,6 @@
 // the devices are getting authentificated and obtain a token
 const axios = require('axios');
-const { TOKENS,AUTH_URL } = require('./constants');
+const { TOKENS,AUTH_URL } = require('../constant/constants');
 
 async function authenticateDevice(deviceId, secretPass) {
   try {

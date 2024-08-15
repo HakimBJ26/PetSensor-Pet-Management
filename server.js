@@ -1,13 +1,14 @@
-// the main app is here, we call each service(auth,data generation)
+// // the main app is here, we call each service(auth,data generation) and launch the websocket server
 const express = require('express');
 const http = require('http');
 const WebSocket = require('ws');
-const { PET_IDS, DEVICES, TOKENS ,PORT,DATA_SENDING_FREQUENCY,TIME_TO_cLOSE_SOME_DEVICE_FOR_TESTING,DELAY_TO_RETRANSMIT,WEBSOCKET_PATH} = require('./constants');
-const { authenticateAllDevices } = require('./authService');
-const { generateData } = require('./dataGenerator');
+const { PET_IDS, DEVICES, TOKENS, PORT, DATA_SENDING_FREQUENCY, TIME_TO_cLOSE_SOME_DEVICE_FOR_TESTING, DELAY_TO_RETRANSMIT, WEBSOCKET_PATH } = require('./constant/constants');
+const { authenticateAllDevices } = require('./service/authService');
+const { generateLocationData,  } = require('./dataGenerator/locationGenerator');
+const {  generateVitalSigns } = require('./dataGenerator/vitalSignsGenerator');
+
 
 const app = express();
-
 
 app.use(express.json());
 
@@ -18,24 +19,11 @@ function createWebSocketServerForDevice(petId, index) {
   const wss = new WebSocket.Server({ noServer: true });
 
   wss.on('connection', (ws) => {
-   console.log(`WebSocket connection established on ${devicePath}`);
+    console.log(`WebSocket connection established on ${devicePath}`);
 
     const sendData = () => {
-      const data = generateData(petId);
-
-      const locationData = {
-        petId: data.petId,
-        latitude: data.latitude,
-        longitude: data.longitude,
-      };
-
-      const vitalSigns = {
-        petId: data.petId,
-        heartRate: data.heartRate,
-        temperature: data.temperature,
-        activityLevel: data.activityLevel,
-        lastUpdated: data.lastUpdated,
-      };
+      const locationData = generateLocationData(petId);
+      const vitalSigns = generateVitalSigns(petId);
 
       const message = {
         token: TOKENS[`device${index + 1}`],
